@@ -70,12 +70,10 @@ var buildTimestamp string
 // WAL lets the RSS fetcher write while requests read; busy_timeout absorbs the
 // brief contention that remains, since SQLite still allows only one writer.
 //
-// _time_format=sqlite is required, not cosmetic: without it the driver binds
-// time.Time using Go's default layout ("2006-01-02 15:04:05 -0700 MST"), which
-// SQLite's date()/datetime() cannot parse. It writes "2006-01-02 15:04:05-07:00"
-// instead, matching the timestamps already in the database.
+// Timestamps are stored as Unix seconds and converted to time.Time at the
+// repository boundary, so the SQLite driver does not need a time format.
 func (c *Config) ConnectionString() string {
-	return fmt.Sprintf("file:%s?_time_format=sqlite&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)", c.DbConnStr)
+	return fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)", c.DbConnStr)
 }
 
 func NewConfig() (*Config, error) {

@@ -120,19 +120,18 @@ func matchExpr(lang string, query string, searchContent bool) (string, bool) {
 	return "{title} : " + expr, true
 }
 
-// publishedBetween appends the optional date range. published is TEXT with a
-// varying number of fractional-second digits, so it is normalised by datetime()
-// rather than compared lexically.
+// publishedBetween appends the optional date range. published is stored as Unix
+// seconds, so the bounds are compared directly as integers.
 func publishedBetween(start *time.Time, end *time.Time) (string, []any) {
 	clause := strings.Builder{}
 	args := []any{}
 	if start != nil {
-		clause.WriteString(" AND datetime(i.published) >= datetime(?)")
-		args = append(args, start.UTC().Format(time.RFC3339))
+		clause.WriteString(" AND i.published >= ?")
+		args = append(args, start.Unix())
 	}
 	if end != nil {
-		clause.WriteString(" AND datetime(i.published) <= datetime(?)")
-		args = append(args, end.UTC().Format(time.RFC3339))
+		clause.WriteString(" AND i.published <= ?")
+		args = append(args, end.Unix())
 	}
 	return clause.String(), args
 }
@@ -169,8 +168,12 @@ func (s *RssSearch) Search(ctx context.Context, lang string, query string, searc
 	for rows.Next() {
 		var result core.RssSearchResult
 		var link *string
-		if err := rows.Scan(&result.ItemId, &result.Title, &link, &result.Published, &result.SiteId); err != nil {
+		var published *int64
+		if err := rows.Scan(&result.ItemId, &result.Title, &link, &published, &result.SiteId); err != nil {
 			return results, fmt.Errorf("error scanning search result: %w", err)
+		}
+		if published != nil {
+			result.Published = time.Unix(*published, 0).UTC()
 		}
 		if link != nil {
 			result.Link = *link
@@ -196,7 +199,7 @@ func (s *RssSearch) CountByDay(ctx context.Context, lang string, query string, s
 		return counts, err
 	}
 	rangeClause, args := publishedBetween(start, end)
-	sqlQuery := "SELECT date(i.published) AS day, count(*) AS count" + searchFrom + siteClause + rangeClause +
+	sqlQuery := "SELECT date(i.published, 'unixepoch') AS day, count(*) AS count" + searchFrom + siteClause + rangeClause +
 		" GROUP BY day ORDER BY day ASC"
 	args = append(append([]any{expr}, siteArgs...), args...)
 

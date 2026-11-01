@@ -41,15 +41,30 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
+func nullableUnixSeconds(t *time.Time) any {
+	if t == nil {
+		return nil
+	}
+	return t.Unix()
+}
+
 // scanRssItem reads rssItemColumns. content and link are nullable in the schema
 // but plain strings on the DTO, so a NULL becomes "".
 func scanRssItem(scanner rowScanner) (core.RssItemDto, error) {
 	var item core.RssItemDto
 	var content, link *string
+	var published, insertedAt *int64
 	err := scanner.Scan(&item.ItemId, &item.SiteName, &item.Title, &content, &link,
-		&item.Published, &item.InsertedAt, &item.SiteId)
+		&published, &insertedAt, &item.SiteId)
 	if err != nil {
 		return item, err
+	}
+	if published != nil {
+		item.Published = time.Unix(*published, 0).UTC()
+	}
+	if insertedAt != nil {
+		insertedAtTime := time.Unix(*insertedAt, 0).UTC()
+		item.InsertedAt = &insertedAtTime
 	}
 	if content != nil {
 		item.Content = *content
@@ -63,7 +78,7 @@ func scanRssItem(scanner rowScanner) (core.RssItemDto, error) {
 // scanFakeNews reads fakeNewsColumns. published and site_id are nullable.
 func scanFakeNews(scanner rowScanner) (core.FakeNewsDto, error) {
 	var fakeNews core.FakeNewsDto
-	var published *time.Time
+	var published *int64
 	var siteId *int64
 	err := scanner.Scan(&fakeNews.SiteName, &fakeNews.Title, &fakeNews.Content, &published, &siteId,
 		&fakeNews.ImageUrl, &fakeNews.Highlighted, &fakeNews.Votes, &fakeNews.ExternalId)
@@ -71,7 +86,7 @@ func scanFakeNews(scanner rowScanner) (core.FakeNewsDto, error) {
 		return fakeNews, err
 	}
 	if published != nil {
-		fakeNews.Published = *published
+		fakeNews.Published = time.Unix(*published, 0).UTC()
 	}
 	if siteId != nil {
 		fakeNews.SiteId = int(*siteId)
@@ -156,7 +171,7 @@ func (r *sqliteNewsRepository) GetRecentItems(ctx context.Context, siteId int, l
 	offsetWhere := ""
 	if insertedAtOffset != nil {
 		offsetWhere = " AND inserted_at < ? "
-		args = []any{siteId, insertedAtOffset, limit}
+		args = []any{siteId, insertedAtOffset.Unix(), limit}
 	}
 	sqlQuery := "SELECT " + rssItemColumns + " FROM rss_items WHERE site_id = ? " + offsetWhere + " ORDER BY inserted_at DESC LIMIT ?"
 	rows, err := db.QueryContext(ctx, sqlQuery, args...)
@@ -344,7 +359,7 @@ func (r *sqliteNewsRepository) InsertItems(ctx context.Context, rssUrl core.News
 	for _, item := range items {
 		result, err := tx.ExecContext(ctx, "INSERT INTO rss_items (item_id, site_name, title, content, link, published, inserted_at, site_id) "+
 			"values (?, '', ?, ?, ?, ?, ?, ?) on conflict do nothing",
-			item.ItemId, item.Title, item.Content, item.Link, item.Published, item.InsertedAt, item.SiteId)
+			item.ItemId, item.Title, item.Content, item.Link, item.Published.Unix(), nullableUnixSeconds(item.InsertedAt), item.SiteId)
 		if err != nil {
 			tx.Rollback()
 			return 0, fmt.Errorf("failed to insert: %w", err)
@@ -371,7 +386,7 @@ func (r *sqliteNewsRepository) InsertItems(ctx context.Context, rssUrl core.News
 		}
 	}
 	now := time.Now().UTC()
-	_, err = tx.ExecContext(ctx, "INSERT INTO site_count (site_id, article_count, updated_at) VALUES (?, ?, ?) on conflict do update set article_count = article_count + excluded.article_count, updated_at = excluded.updated_at", rssUrl.Id, len(items), now)
+	_, err = tx.ExecContext(ctx, "INSERT INTO site_count (site_id, article_count, updated_at) VALUES (?, ?, ?) on conflict do update set article_count = article_count + excluded.article_count, updated_at = excluded.updated_at", rssUrl.Id, len(items), now.Unix())
 	if err != nil {
 		tx.Rollback()
 		return 0, fmt.Errorf("failed to insert site count: %w", err)
@@ -400,7 +415,7 @@ func (r *sqliteNewsRepository) GetRecentFakeNews(ctx context.Context, limit int,
 	orderBySql := "ORDER BY published DESC"
 	if publishedAfter != nil {
 		sqlQuery = "SELECT " + fakeNewsColumns + " FROM fake_news WHERE highlighted = 1 AND published < ? " + orderBySql + " LIMIT ?"
-		args = []any{*publishedAfter, limit}
+		args = []any{publishedAfter.Unix(), limit}
 	} else {
 		sqlQuery = "SELECT " + fakeNewsColumns + " FROM fake_news WHERE highlighted = 1 " + orderBySql + " LIMIT ?"
 		args = []any{limit}
@@ -428,7 +443,7 @@ func (r *sqliteNewsRepository) GetPopularFakeNews(ctx context.Context, limit int
 	orderBySql := "ORDER BY VOTES desc, published DESC"
 	if publishedAfter != nil {
 		sqlQuery = "SELECT " + fakeNewsColumns + " FROM fake_news WHERE highlighted = 1 AND votes <= ? AND (votes < ? OR published < ?) " + orderBySql + " LIMIT ?"
-		args = []any{votes, votes, *publishedAfter, limit}
+		args = []any{votes, votes, publishedAfter.Unix(), limit}
 	} else {
 		sqlQuery = "SELECT " + fakeNewsColumns + " FROM fake_news WHERE highlighted = 1 " + orderBySql + " LIMIT ?"
 		args = []any{limit}
@@ -485,7 +500,7 @@ func (r *sqliteNewsRepository) CreateFakeNews(ctx context.Context, siteId int, t
 		return err
 	}
 	now := time.Now().UTC()
-	_, err = db.Exec("INSERT INTO fake_news (site_name, title, content, published, site_id, external_id) VALUES (?, ?, ?, ?, ?, ?) on conflict do nothing", "", title, "", now, siteId, externalId)
+	_, err = db.Exec("INSERT INTO fake_news (site_name, title, content, published, site_id, external_id) VALUES (?, ?, ?, ?, ?, ?) on conflict do nothing", "", title, "", now.Unix(), siteId, externalId)
 	if err != nil {
 		return fmt.Errorf("error inserting fake news: %w", err)
 	}
@@ -498,7 +513,7 @@ func (r *sqliteNewsRepository) UpdateFakeNews(ctx context.Context, siteId int, t
 		return err
 	}
 	now := time.Now().UTC()
-	_, err = db.Exec("UPDATE fake_news SET content = ?, published = ? WHERE site_id = ? AND title = ?", content, now, siteId, title)
+	_, err = db.Exec("UPDATE fake_news SET content = ?, published = ? WHERE site_id = ? AND title = ?", content, now.Unix(), siteId, title)
 	if err != nil {
 		return fmt.Errorf("error inserting fake news: %w", err)
 	}

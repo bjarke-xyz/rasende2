@@ -21,7 +21,7 @@ func TestScanRssItemHandlesNulls(t *testing.T) {
 	_, err = db.Exec(`CREATE TABLE rss_items(
 		item_id TEXT, site_name TEXT, title TEXT, content TEXT, link TEXT,
 		published TIMESTAMP, inserted_at TIMESTAMP, site_id INTEGER);
-		INSERT INTO rss_items VALUES('a','Testmedie','Rasende',NULL,NULL,'2024-03-01 10:00:00+00:00',NULL,1);`)
+		INSERT INTO rss_items VALUES('a','Testmedie','Rasende',NULL,NULL,1709287200,NULL,1);`)
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -35,6 +35,9 @@ func TestScanRssItemHandlesNulls(t *testing.T) {
 	}
 	if item.Title != "Rasende" || item.ItemId != "a" || item.SiteId != 1 {
 		t.Errorf("unexpected item: %+v", item)
+	}
+	if got, want := item.Published.Unix(), int64(1709287200); got != want {
+		t.Errorf("published Unix timestamp = %d, want %d", got, want)
 	}
 	if item.InsertedAt != nil {
 		t.Errorf("NULL inserted_at = %v, want nil", item.InsertedAt)
@@ -52,7 +55,7 @@ func TestScanFakeNewsHandlesNulls(t *testing.T) {
 	_, err = db.Exec(`CREATE TABLE fake_news(
 		site_name TEXT, title TEXT, content TEXT, published TIMESTAMP, site_id INTEGER,
 		img_url TEXT, highlighted BOOLEAN NOT NULL DEFAULT 0, votes INT NOT NULL DEFAULT 0, external_id TEXT);
-		INSERT INTO fake_news VALUES('TV2','Titel','Indhold',NULL,NULL,NULL,1,3,NULL);`)
+		INSERT INTO fake_news VALUES('TV2','Titel','Indhold',1709287200,NULL,NULL,1,3,NULL);`)
 	if err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -61,8 +64,8 @@ func TestScanFakeNewsHandlesNulls(t *testing.T) {
 	if err != nil {
 		t.Fatalf("scanFakeNews on NULL published/site_id: %v", err)
 	}
-	if !fakeNews.Published.IsZero() || fakeNews.SiteId != 0 {
-		t.Errorf("NULL published/site_id = %v/%d, want zero values", fakeNews.Published, fakeNews.SiteId)
+	if fakeNews.Published.Unix() != 1709287200 || fakeNews.SiteId != 0 {
+		t.Errorf("published/site_id = %v/%d, want Unix timestamp 1709287200 and zero", fakeNews.Published, fakeNews.SiteId)
 	}
 	if fakeNews.ImageUrl != nil || fakeNews.ExternalId != nil {
 		t.Errorf("NULL img_url/external_id should stay nil, got %v/%v", fakeNews.ImageUrl, fakeNews.ExternalId)

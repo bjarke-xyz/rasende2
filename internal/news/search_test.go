@@ -242,6 +242,46 @@ func TestSearchDateRangeAndOrdering(t *testing.T) {
 	}
 }
 
+func TestInsertStoresUnixSecondTimestamps(t *testing.T) {
+	published := mustTime(t, "2024-03-01T10:00:00.987Z")
+	insertedAt := published.Add(time.Second)
+	rssSearch := newTestSearch(t, []core.RssItemDto{{
+		ItemId:     "unix-time",
+		Title:      "Rasende",
+		Published:  published,
+		InsertedAt: &insertedAt,
+		SiteId:     testSite.Id,
+	}})
+
+	database, err := db.Open(rssSearch.context.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var publishedType, insertedAtType string
+	var storedPublished, storedInsertedAt int64
+	err = database.QueryRow(`
+		SELECT typeof(published), published, typeof(inserted_at), inserted_at
+		FROM rss_items WHERE item_id = 'unix-time'`,
+	).Scan(&publishedType, &storedPublished, &insertedAtType, &storedInsertedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if publishedType != "integer" || storedPublished != published.Unix() {
+		t.Errorf("published = %s/%d, want integer/%d", publishedType, storedPublished, published.Unix())
+	}
+	if insertedAtType != "integer" || storedInsertedAt != insertedAt.Unix() {
+		t.Errorf("inserted_at = %s/%d, want integer/%d", insertedAtType, storedInsertedAt, insertedAt.Unix())
+	}
+
+	results, err := rssSearch.Search(context.Background(), "da", "rasende", false, nil, nil, "-published", 1, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].Published.Unix() != published.Unix() || results[0].Published.Nanosecond() != 0 {
+		t.Errorf("scanned published = %v, want Unix-second value %d", results, published.Unix())
+	}
+}
+
 func TestCountsAggregate(t *testing.T) {
 	rssSearch := newTestSearch(t, corpus(t))
 	ctx := context.Background()

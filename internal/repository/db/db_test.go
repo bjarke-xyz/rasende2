@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/pressly/goose/v3"
 )
 
 type testConnectionString string
@@ -75,5 +78,95 @@ func TestOpenWriterSerializesConcurrentWrites(t *testing.T) {
 	}
 	if count != writes {
 		t.Fatalf("inserted %d rows, want %d", count, writes)
+	}
+}
+
+func TestTimestampMigrationStoresUnixSeconds(t *testing.T) {
+	connString := testConnectionString("file:" + filepath.Join(t.TempDir(), "timestamps.db") + "?_pragma=foreign_keys(1)")
+	database, err := OpenWriter(connString)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	if err := Migrate("up", database); err != nil {
+		t.Fatalf("initial migration: %v", err)
+	}
+	if err := goose.DownTo(database, "migrations", 19); err != nil {
+		t.Fatalf("roll back timestamp migration: %v", err)
+	}
+
+	_, err = database.Exec(`
+		INSERT INTO rss_items (item_id, site_name, title, published, inserted_at)
+		VALUES ('test-item', 'test-site', 'title', '2024-03-01 10:00:00+00:00', '2024-03-01 10:00:01+00:00');
+		INSERT INTO fake_news (site_name, title, content, published)
+		VALUES ('test-site', 'fake-title', 'content', '2024-03-01 10:00:00+00:00');
+		INSERT INTO site_count (site_id, article_count, updated_at)
+		VALUES (1, 1, '2024-03-01 10:00:00+00:00');
+		INSERT INTO users (email, created_at, updated_at)
+		VALUES ('test@example.com', '2024-03-01 10:00:00', '2024-03-01 10:00:01');
+		INSERT INTO magic_links (user_id, otp_hash, link_code, expires_at, created_at, updated_at)
+		VALUES (1, 'hash', 'code', '2024-03-02 10:00:00', '2024-03-01 10:00:00', '2024-03-01 10:00:01');`)
+	if err != nil {
+		t.Fatalf("seed legacy timestamps: %v", err)
+	}
+
+	if err := Migrate("up", database); err != nil {
+		t.Fatalf("timestamp migration: %v", err)
+	}
+
+	want := time.Date(2024, 3, 1, 10, 0, 0, 0, time.UTC).Unix()
+	for _, tt := range []struct {
+		name  string
+		query string
+		want  int64
+	}{
+		{"rss published", "SELECT typeof(published), published FROM rss_items WHERE item_id = 'test-item'", want},
+		{"rss inserted_at", "SELECT typeof(inserted_at), inserted_at FROM rss_items WHERE item_id = 'test-item'", want + 1},
+		{"fake news published", "SELECT typeof(published), published FROM fake_news WHERE title = 'fake-title'", want},
+		{"site count updated_at", "SELECT typeof(updated_at), updated_at FROM site_count WHERE site_id = 1", want},
+		{"user created_at", "SELECT typeof(created_at), created_at FROM users WHERE email = 'test@example.com'", want},
+		{"user updated_at", "SELECT typeof(updated_at), updated_at FROM users WHERE email = 'test@example.com'", want + 1},
+		{"magic link created_at", "SELECT typeof(created_at), created_at FROM magic_links WHERE link_code = 'code'", want},
+		{"magic link updated_at", "SELECT typeof(updated_at), updated_at FROM magic_links WHERE link_code = 'code'", want + 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var storageType string
+			var timestamp int64
+			if err := database.QueryRow(tt.query).Scan(&storageType, &timestamp); err != nil {
+				t.Fatal(err)
+			}
+			if storageType != "integer" || timestamp != tt.want {
+				t.Errorf("stored value = %s/%d, want integer/%d", storageType, timestamp, tt.want)
+			}
+		})
+	}
+
+	var expiresType string
+	var expiresAt int64
+	if err := database.QueryRow("SELECT typeof(expires_at), expires_at FROM magic_links WHERE link_code = 'code'").Scan(&expiresType, &expiresAt); err != nil {
+		t.Fatal(err)
+	}
+	if wantExpires := time.Date(2024, 3, 2, 10, 0, 0, 0, time.UTC).Unix(); expiresType != "integer" || expiresAt != wantExpires {
+		t.Errorf("expires_at = %s/%d, want integer/%d", expiresType, expiresAt, wantExpires)
+	}
+
+	if _, err := database.Exec("INSERT INTO users (email) VALUES ('default@example.com')"); err != nil {
+		t.Fatalf("insert user with timestamp defaults: %v", err)
+	}
+	var createdType string
+	if err := database.QueryRow("SELECT typeof(created_at) FROM users WHERE email = 'default@example.com'").Scan(&createdType); err != nil {
+		t.Fatal(err)
+	}
+	if createdType != "integer" {
+		t.Errorf("default created_at type = %q, want integer", createdType)
+	}
+
+	var integrity string
+	if err := database.QueryRow("PRAGMA integrity_check").Scan(&integrity); err != nil {
+		t.Fatal(err)
+	}
+	if integrity != "ok" {
+		t.Errorf("integrity_check = %q, want ok", integrity)
 	}
 }
