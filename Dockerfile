@@ -44,7 +44,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH make go-build
 
 # Distroless static: ~2MB, ships ca-certificates and tzdata, and nothing else —
 # no shell, no package manager. Suits a static CGO-free binary.
-FROM gcr.io/distroless/static-debian12
+FROM gcr.io/distroless/static-debian12:nonroot
 
 # Copy the binary to the production image from the builder stage.
 COPY --from=builder /app/rasende2 /app/rasende2
