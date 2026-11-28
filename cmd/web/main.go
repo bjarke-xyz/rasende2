@@ -97,6 +97,12 @@ func Server(appContext *core.AppContext) (*http.Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Cross-origin protection: browsers' unsafe-method requests (POST, ...) must
+	// come from this origin. SameSite=Lax cookies do not cover this, because every
+	// *.bjarke.xyz host counts as the same site, so an XSS on any sibling app
+	// could otherwise post here with the user's cookies. Requests without
+	// Sec-Fetch-Site/Origin (server-to-server clients, cron) are let through.
+	handler = http.NewCrossOriginProtection().Handler(handler)
 	return &http.Server{
 		Addr:    fmt.Sprintf(":%d", appContext.Config.Port),
 		Handler: handler,
