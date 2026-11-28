@@ -101,15 +101,17 @@ func Logger(trustCloudflare bool) Middleware {
 				"path", path,
 				"status", status,
 				"duration_ms", float64(time.Since(start).Microseconds())/1000,
-				"ip", clientIP(r, trustCloudflare),
+				"ip", ClientIP(r, trustCloudflare),
 			)
 		})
 	}
 }
 
-// clientIP is only ever used for the log line. In production the app sits behind
-// Cloudflare, which is the only party allowed to name the client.
-func clientIP(r *http.Request, trustCloudflare bool) string {
+// ClientIP names the requesting client, for the log line and rate limiting. In
+// production the app sits behind Cloudflare, which is the only party allowed to
+// name the client (Caddy only accepts Cloudflare's addresses, and Cloudflare
+// overwrites CF-Connecting-IP).
+func ClientIP(r *http.Request, trustCloudflare bool) string {
 	if trustCloudflare {
 		if ip := r.Header.Get("CF-Connecting-IP"); ip != "" {
 			return ip

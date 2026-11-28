@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"math/rand/v2"
@@ -198,6 +199,9 @@ func (h *web) HandleGetSseTitles(w http.ResponseWriter, r *http.Request) {
 		itemTitles[i] = item.Title
 	}
 	rand.Shuffle(len(itemTitles), func(i, j int) { itemTitles[i], itemTitles[j] = itemTitles[j], itemTitles[i] })
+	if !h.allowGeneration(w, r, h.limits.titlesPerIP, nil) {
+		return
+	}
 	stream, err := h.appContext.Deps.AiClient.GenerateArticleTitles(ctx, *siteInfo, itemTitles, 10, temperature)
 	if err != nil {
 		slog.Error("llm failed", "error", err)
@@ -355,9 +359,14 @@ func (h *web) HandleGetSseArticleContent(w http.ResponseWriter, r *http.Request)
 			imgSrc = *article.ImageUrl
 		}
 		httpx.SSEvent(w, "image", h.renderer.String(r, "articleImg", components.ArticleImgModel{Src: imgSrc, Alt: article.Title}))
-		httpx.SSEvent(w, "content", strings.ReplaceAll(article.Content, "\n", "<br />"))
+		httpx.SSEvent(w, "content", contentHTML(article.Content))
 		httpx.SSEvent(w, "sse-close", "sse-close")
 		httpx.Flush(w)
+		return
+	}
+
+	// Only a new generation spends the budget; the cached path above is free.
+	if !h.allowGeneration(w, r, h.limits.articlesPerIP, h.limits.articlesGlobal) {
 		return
 	}
 
@@ -431,7 +440,7 @@ func (h *web) HandleGetSseArticleContent(w http.ResponseWriter, r *http.Request)
 		}
 		content := response.Content()
 		sb.WriteString(content)
-		sseContent := fmt.Sprintf("<span>%v</span>", strings.ReplaceAll(content, "\n", "<br />"))
+		sseContent := "<span>" + contentHTML(content) + "</span>"
 		httpx.SSEvent(w, "content", sseContent)
 		if !imgDone {
 			if imgUrl, err, ok := articleImgPromise.Poll(); ok {
@@ -677,4 +686,13 @@ func truncateText(text string, maxLength int) string {
 	}
 	// If here, string is shorter or equal to maxLen
 	return text
+}
+
+// contentHTML renders model output for an htmx swap, which inserts it as HTML.
+// The text is untrusted — the model writes it, prompted with titles derived from
+// third-party RSS feeds — so it is escaped first; only the line breaks become
+// markup. Escaping is per character, so streamed chunks can be escaped one at a
+// time.
+func contentHTML(text string) string {
+	return strings.ReplaceAll(html.EscapeString(text), "\n", "<br />")
 }

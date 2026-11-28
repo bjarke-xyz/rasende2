@@ -8,10 +8,13 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
+	"github.com/bjarke-xyz/rasende2/internal/config"
 	"github.com/bjarke-xyz/rasende2/internal/core"
 	"github.com/bjarke-xyz/rasende2/internal/httpx"
 	"github.com/bjarke-xyz/rasende2/internal/lang"
+	"github.com/bjarke-xyz/rasende2/internal/ratelimit"
 	"github.com/bjarke-xyz/rasende2/internal/session"
 	"github.com/bjarke-xyz/rasende2/internal/web/components"
 )
@@ -22,6 +25,25 @@ var static embed.FS
 type web struct {
 	appContext *core.AppContext
 	renderer   *Renderer
+	limits     generationLimits
+}
+
+// generationLimits cap OpenRouter spend on the public generators. Per-IP
+// budgets stop one visitor looping; the global article cap bounds the daily
+// worst case even across many addresses (each new article also generates an
+// image). Reading an already generated article is never limited.
+type generationLimits struct {
+	titlesPerIP    *ratelimit.Budget
+	articlesPerIP  *ratelimit.Budget
+	articlesGlobal *ratelimit.Budget
+}
+
+func newGenerationLimits() generationLimits {
+	return generationLimits{
+		titlesPerIP:    ratelimit.New(10, time.Hour),
+		articlesPerIP:  ratelimit.New(10, time.Hour),
+		articlesGlobal: ratelimit.New(100, 24*time.Hour),
+	}
 }
 
 func NewWeb(appContext *core.AppContext) (*web, error) {
@@ -32,6 +54,7 @@ func NewWeb(appContext *core.AppContext) (*web, error) {
 	return &web{
 		appContext: appContext,
 		renderer:   renderer,
+		limits:     newGenerationLimits(),
 	}, nil
 }
 
@@ -278,4 +301,16 @@ func staticCache(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// allowGeneration spends one unit of each budget for this client, and on refusal
+// answers the request the way an upstream 429 from the model is answered.
+func (h *web) allowGeneration(w http.ResponseWriter, r *http.Request, perIP, global *ratelimit.Budget) bool {
+	ip := httpx.ClientIP(r, h.appContext.Config.AppEnv == config.AppEnvProduction)
+	if perIP.Allow(ip) && (global == nil || global.Allow("")) {
+		return true
+	}
+	slog.Warn("generation rate limited", "path", r.URL.Path, "ip", ip)
+	h.renderErrorFragment(w, r, http.StatusTooManyRequests, fmt.Errorf("%v", LangOf(r).T("error.tryAgainLater")))
+	return false
 }
