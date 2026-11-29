@@ -2,7 +2,7 @@
 # then go:embed'ed into the binary. Its own stage keeps node out of the Go
 # builder and off the cache path of every Go-only change.
 # https://hub.docker.com/_/node
-FROM --platform=$BUILDPLATFORM node:22-alpine AS vendor
+FROM --platform=$BUILDPLATFORM node:26-alpine AS vendor
 
 RUN apk add --no-cache make
 
