@@ -13,9 +13,11 @@ import (
 	"github.com/bjarke-xyz/rasende2/internal/app"
 	"github.com/bjarke-xyz/rasende2/internal/config"
 	"github.com/bjarke-xyz/rasende2/internal/core"
+	"github.com/bjarke-xyz/rasende2/internal/jobmetrics"
 	"github.com/bjarke-xyz/rasende2/internal/logging"
 	"github.com/bjarke-xyz/rasende2/internal/repository/db"
 	"github.com/bjarke-xyz/rasende2/internal/server"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
@@ -87,7 +89,8 @@ func main() {
 func runMetricsServer() {
 	go func() {
 		mux := http.NewServeMux()
-		mux.Handle("/metrics", promhttp.Handler())
+		gatherers := prometheus.Gatherers{prometheus.DefaultGatherer, jobmetrics.Gatherer()}
+		mux.Handle("/metrics", promhttp.InstrumentMetricHandler(prometheus.DefaultRegisterer, promhttp.HandlerFor(gatherers, promhttp.HandlerOpts{})))
 		http.ListenAndServe(":9091", mux)
 	}()
 }

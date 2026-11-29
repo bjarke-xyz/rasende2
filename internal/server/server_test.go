@@ -175,7 +175,6 @@ func (f *fakeService) CleanUpFakeNews(ctx context.Context) error         { retur
 func (f *fakeService) FetchAndSaveNewItems(ctx context.Context) error    { return nil }
 func (f *fakeService) RefreshMetrics(ctx context.Context) error          { return nil }
 func (f *fakeService) RebuildSearchIndexAndLogError(ctx context.Context) {}
-func (f *fakeService) CleanUpFakeNewsAndLogError(ctx context.Context)    {}
 func (f *fakeService) Initialise(ctx context.Context)                    {}
 func (f *fakeService) Dispose()                                          {}
 

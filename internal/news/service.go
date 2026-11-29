@@ -588,13 +588,6 @@ func (r *RssService) VoteFakeNews(ctx context.Context, siteId int, title string,
 	return r.repository.VoteFakeNews(ctx, siteId, title, votes)
 }
 
-func (r *RssService) CleanUpFakeNewsAndLogError(ctx context.Context) {
-	err := r.CleanUpFakeNews(ctx)
-	if err != nil {
-		slog.Error("clean up fake news failed", "error", err)
-	}
-}
-
 func (r *RssService) CleanUpFakeNews(ctx context.Context) error {
 	const batchSize = 100
 	client, err := storage.NewImageClientFromConfig(ctx, r.context.Config)

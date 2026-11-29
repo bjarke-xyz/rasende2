@@ -60,7 +60,6 @@ type NewsService interface {
 	SetFakeNewsHighlighted(ctx context.Context, siteId int, title string, highlighted bool) error
 	ResetFakeNewsContent(ctx context.Context, siteId int, title string) error
 	VoteFakeNews(ctx context.Context, siteId int, title string, votes int) (int, error)
-	CleanUpFakeNewsAndLogError(ctx context.Context)
 	CleanUpFakeNews(ctx context.Context) error
 
 	FetchAndSaveNewItems(ctx context.Context) error
