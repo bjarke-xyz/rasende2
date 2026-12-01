@@ -446,7 +446,10 @@ func (r *RssService) FetchAndSaveNewItems(ctx context.Context) error {
 	}
 	var wg sync.WaitGroup
 	for _, rssUrl := range rssUrls {
-		if (len(rssUrl.Urls)) == 0 {
+		if rssUrl.Disabled {
+			continue
+		}
+		if len(rssUrl.Urls) == 0 {
 			slog.Warn("not getting items: urls list is empty", "site", rssUrl.Name)
 			continue
 		}
